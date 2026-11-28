@@ -108,8 +108,17 @@ def absorb_tiny(ids, min_px=32, rounds=8):
             if not m.any():
                 continue
             nb = []
-            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                v = np.roll(ids, (dy, dx), axis=(0, 1))[m]
+            if m[1:, :].any():
+                v = ids[:-1, :][m[1:, :]]
+                nb.append(v[v != sid])
+            if m[:-1, :].any():
+                v = ids[1:, :][m[:-1, :]]
+                nb.append(v[v != sid])
+            if m[:, 1:].any():
+                v = ids[:, :-1][m[:, 1:]]
+                nb.append(v[v != sid])
+            if m[:, :-1].any():
+                v = ids[:, 1:][m[:, :-1]]
                 nb.append(v[v != sid])
             if not nb:
                 continue

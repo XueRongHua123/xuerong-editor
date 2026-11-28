@@ -2,6 +2,7 @@
 """把 labels 数组写成完整的 HOI4 map/ 目录。"""
 import io
 import os
+import re
 import shutil
 import struct
 import numpy as np
@@ -62,7 +63,8 @@ def _write_indexed_bmp(path, arr, template=None):
 
     head = None
     if template and os.path.isfile(template):
-        t = io.open(template, "rb").read(8192)
+        with io.open(template, "rb") as _tf:
+            t = _tf.read(8192)
         if t[:2] == b"BM":
             off = int.from_bytes(t[10:14], "little")
             if 54 <= off <= len(t):
@@ -77,11 +79,8 @@ def _write_indexed_bmp(path, arr, template=None):
     head[18:22] = struct.pack("<i", w)
     head[22:26] = struct.pack("<i", h)
     head[34:38] = struct.pack("<I", len(raw))
-    f = io.open(path, "wb")
-    try:
+    with io.open(path, "wb") as f:
         f.write(bytes(head) + raw)
-    finally:
-        f.close()
 
 
 def _ensure(d):
@@ -162,14 +161,14 @@ def write_definition_csv(labels, colors, path, name_prefix="PROV", names=None,
         lines.append("%d;%d;%d;%d;%s;%s;%s;%d" % (
             i, int(c[0]), int(c[1]), int(c[2]), typ, coast, terrain, cont))
     body = "\r\n".join(lines) + "\r\n"
-    io.open(path, "w", encoding="utf-8", newline="").write(body)
+    _write_text(path, body)
     # 省名另存一份，供本地化或地图工具用
     if names:
         try:
             import json as _j
             np_ = os.path.join(os.path.dirname(path) or ".", "province_names.json")
-            io.open(np_, "w", encoding="utf-8").write(
-                _j.dumps({str(k): v for k, v in names.items()}, ensure_ascii=False))
+            with io.open(np_, "w", encoding="utf-8") as _nf:
+                _nf.write(_j.dumps({str(k): v for k, v in names.items()}, ensure_ascii=False))
         except Exception:
             pass
 
@@ -379,7 +378,7 @@ def write_continent_txt(path, names=None):
     """
     names = list(names or DEFAULT_CONTINENTS)
     body = "continents = {\r\n" + "".join("\t%s\r\n" % x for x in names) + "}\r\n"
-    io.open(path, "w", encoding="utf-8", newline="").write(body)
+    _write_text(path, body)
     return len(names)
 
 
@@ -405,7 +404,7 @@ tree = { 3 4 7 10 }
 
 def write_default_map(path, n_provinces=0):
     """写 default.map。n_provinces 参数保留兼容，实际不再写进这个文件。"""
-    io.open(path, "w", encoding="utf-8", newline="").write(DEFAULT_MAP)
+    _write_text(path, DEFAULT_MAP)
 
 
 def copy_template_dir(src_root, out_root):
@@ -439,7 +438,7 @@ def write_empty_texts(out_root, size=(1024, 512)):
     """写那些必须存在、但内容可以最简的文件。
 
     adjacencies.csv 只留表头：原版那些行按省号连海陆，换地图后省号全废。
-    weatherpositions.txt 不能是空文件 —— 引擎要求至少各有一条 small / large，
+    weatherpositions.txt 不能是空文件 —— 引擎要求至少各有一条 small / big，
     否则加载期崩；坐标放在地图中心附近就行。
 
     **不要写这六个文件**（2026-11-03 修正）：
@@ -454,19 +453,20 @@ def write_empty_texts(out_root, size=(1024, 512)):
     """
     w, h = size
     wp = ("1;%.2f;10.00;%.2f;small\n"
-          "1;%.2f;10.00;%.2f;large\n") % (w / 2.0, h / 2.0, w / 2.0, h / 2.0)
+          "1;%.2f;10.00;%.2f;big\n") % (w / 2.0, h / 2.0, w / 2.0, h / 2.0)
     written = []
     for rel, content in (
         # supply_nodes.txt 先占个空文件，建完州之后由 write_supply_graph 重写
         ("supply_nodes.txt", ""),
         # adjacencies 只留表头：原版那些行按原版省号连海陆，换图后全废
         ("adjacencies.csv", ADJ_HEADER),
-        # weatherpositions 不能空：引擎要求 small / large 各一条
+        # weatherpositions 不能空：引擎要求 small / big 各一条
         ("weatherpositions.txt", wp),
     ):
         p = os.path.join(out_root, rel)
         if not os.path.exists(p):
-            io.open(p, "w", encoding="utf-8", newline="").write(content)
+            with io.open(p, "w", encoding="utf-8", newline="") as _f:
+                _f.write(content)
             written.append(rel)
     return written
 
@@ -481,7 +481,20 @@ def write_empty_texts(out_root, size=(1024, 512)):
 # 三个文件都按省质心重写，z / 旋转 / 缩放只影响观感，给个合理常数即可。
 
 
-def write_unitstacks(map_dir, centroids):
+def _map_xy(cx, cy, size=None, dx=0.0, dy=0.0):
+    """将质心 (cx, cy) 转为 HOI4 地图坐标；传 size=(w, h) 时翻转 Y（h - 1 - cy）并钳制。"""
+    x = float(cx) + float(dx)
+    if size and len(size) >= 2 and size[0] and size[1]:
+        hi_x = max(0.0, float(size[0]) - 1.0)
+        hi_y = max(0.0, float(size[1]) - 1.0)
+        x = min(max(0.0, x), hi_x)
+        y = min(max(0.0, hi_y - float(cy) + float(dy)), hi_y)
+    else:
+        y = float(cy) + float(dy)
+    return x, y
+
+
+def write_unitstacks(map_dir, centroids, size=None):
     """map/unitstacks.txt：部队图标在地图上的落点。
 
     格式 `省号;type;x;y;z;rot;scale`（分号表格，不是键值块）。
@@ -492,16 +505,17 @@ def write_unitstacks(map_dir, centroids):
         if int(pid) <= 0:
             continue                      # 省 0 是占位省，任何列表里都不该出现
         cx, cy = centroids[pid]
-        lines.append("%d;0;%.2f;10.00;%.2f;0.00;0.50" % (int(pid), cx, cy))
+        x, y = _map_xy(cx, cy, size=size)
+        lines.append("%d;0;%.2f;10.00;%.2f;0.00;0.50" % (int(pid), x, y))
     _write_text(os.path.join(map_dir, "unitstacks.txt"),
                 "".join(ln + "\n" for ln in lines))
     return len(lines)
 
 
-def write_buildings(map_dir, centroids, states, per_state=3):
+def write_buildings(map_dir, centroids, states, per_state=3, size=None):
     """map/buildings.txt：建筑模型在地图上的落点。
 
-    格式 `省号;建筑类型;x;y;z;rot;?`。原版里 `supply_node` 也在这一层写
+    格式 `州号;建筑类型;x;y;z;rot;?`。原版里 `supply_node` 也在这一层写
     （10154 条），所以补给节点的**视觉落点**是从这里来的；补给节点的
     **归属**在 supply_nodes.txt。
 
@@ -509,7 +523,7 @@ def write_buildings(map_dir, centroids, states, per_state=3):
     真实建筑数量在 history/states 里，这里只管「看得见」。
     """
     lines = []
-    for _sid, pids in states or ():
+    for sid, pids in states or ():
         pids = [p for p in pids if p in centroids and int(p) > 0]
         if not pids:
             continue
@@ -519,28 +533,81 @@ def write_buildings(map_dir, centroids, states, per_state=3):
                  ("industrial_complex", 11.00, 8.00, 8.00),
                  ("supply_node", 10.00, -8.00, 6.00))[:max(0, int(per_state))]
         for name, z, dx, dy in specs:
+            x, y = _map_xy(cx, cy, size=size, dx=dx, dy=dy)
             lines.append("%d;%s;%.2f;%.2f;%.2f;0.00;0"
-                         % (pid, name, cx + dx, z, cy + dy))
+                         % (int(sid), name, x, z, y))
     _write_text(os.path.join(map_dir, "buildings.txt"),
                 "".join(ln + "\n" for ln in lines))
     return len(lines)
 
 
-def write_weatherpositions(map_dir, centroids, size=None):
-    """map/weatherpositions.txt：每个省的天气采样点。
-
-    格式 `省号;x;y;z;small|large`，原版**每省两条**（small / large 各一）。
-    以前只写了省 1 的两行，其余 39 个陆省没有天气点。
-    """
-    hi_y = (float(size[1]) - 1.0) if size else None
-    lines = []
-    for pid in sorted(centroids):
-        if int(pid) <= 0:
+def _scan_strategic_regions(map_dir):
+    """读取 map_dir/strategicregions/*.txt 里的 (rid, [pid, ...]) 列表（按 rid 升序）。"""
+    sr_dir = os.path.join(map_dir, "strategicregions")
+    if not os.path.isdir(sr_dir):
+        return []
+    regions = []
+    for fn in sorted(os.listdir(sr_dir)):
+        if not fn.lower().endswith(".txt"):
             continue
-        cx, cy = centroids[pid]
-        ly = (cy + 4.0) if hi_y is None else min(cy + 4.0, hi_y)
-        lines.append("%d;%.2f;10.00;%.2f;small" % (int(pid), cx, cy))
-        lines.append("%d;%.2f;10.00;%.2f;large" % (int(pid), cx, ly))
+        fpath = os.path.join(sr_dir, fn)
+        if not os.path.isfile(fpath):
+            continue
+        with io.open(fpath, "r", encoding="utf-8-sig", errors="replace") as _f:
+            txt = _f.read()
+        if not re.search(r'(?m)^\s*strategic_region\s*=\s*\{', txt):
+            continue
+        m_id = re.search(r'(?m)^\s*id\s*=\s*(\d+)', txt)
+        if not m_id:
+            continue
+        rid = int(m_id.group(1))
+        if rid <= 0:
+            continue
+        pids = []
+        m_pr = re.search(r'\bprovinces\s*=\s*\{([^}]*)\}', txt)
+        if m_pr:
+            for tok in m_pr.group(1).split():
+                if tok.isdigit():
+                    pids.append(int(tok))
+        regions.append((rid, pids))
+    regions.sort(key=lambda x: x[0])
+    return regions
+
+
+def write_weatherpositions(map_dir, centroids, size=None):
+    """map/weatherpositions.txt：每个战略区的天气采样点（无战略区定义时按省质心回退）。
+
+    格式 `战略区号;x;y;z;small|big`（HOI4 规范为 small / big，不是 large）。
+    """
+    lines = []
+    regions = _scan_strategic_regions(map_dir)
+    if regions:
+        if size:
+            dcx, dcy = float(size[0]) / 2.0, float(size[1]) / 2.0
+        else:
+            valid = [xy for pid, xy in centroids.items() if int(pid) > 0]
+            dcx = (sum(p[0] for p in valid) / float(len(valid))) if valid else 0.0
+            dcy = (sum(p[1] for p in valid) / float(len(valid))) if valid else 0.0
+        for rid, pids in regions:
+            pts = [centroids[p] for p in pids if p in centroids and int(p) > 0]
+            if pts:
+                cx = sum(p[0] for p in pts) / float(len(pts))
+                cy = sum(p[1] for p in pts) / float(len(pts))
+            else:
+                cx, cy = dcx, dcy
+            sx, sy = _map_xy(cx, cy, size=size)
+            lx, ly = _map_xy(cx, cy, size=size, dy=4.0)
+            lines.append("%d;%.2f;10.00;%.2f;small" % (rid, sx, sy))
+            lines.append("%d;%.2f;10.00;%.2f;big" % (rid, lx, ly))
+    else:
+        for pid in sorted(centroids):
+            if int(pid) <= 0:
+                continue
+            cx, cy = centroids[pid]
+            sx, sy = _map_xy(cx, cy, size=size)
+            lx, ly = _map_xy(cx, cy, size=size, dy=4.0)
+            lines.append("%d;%.2f;10.00;%.2f;small" % (int(pid), sx, sy))
+            lines.append("%d;%.2f;10.00;%.2f;big" % (int(pid), lx, ly))
     _write_text(os.path.join(map_dir, "weatherpositions.txt"),
                 "".join(ln + "\n" for ln in lines))
     return len(lines)
@@ -552,32 +619,51 @@ def write_map_positions(map_dir, centroids, states=None, size=None):
         return {"unitstacks": 0, "buildings": 0, "weather": 0}
     os.makedirs(map_dir, exist_ok=True)
     return {
-        "unitstacks": write_unitstacks(map_dir, centroids),
-        "buildings": write_buildings(map_dir, centroids, states) if states else 0,
-        "weather": write_weatherpositions(map_dir, centroids, size),
+        "unitstacks": write_unitstacks(map_dir, centroids, size=size),
+        "buildings": write_buildings(map_dir, centroids, states, size=size) if states else 0,
+        "weather": write_weatherpositions(map_dir, centroids, size=size),
     }
 
 
 def _write_text(path, text):
-    io.open(path, "w", encoding="utf-8", newline="").write(text)
+    with io.open(path, "w", encoding="utf-8", newline="") as _f:
+        _f.write(text)
 
+
+_WEATHER_PERIODS = (
+    ("0.0 30.0", "-6.0 12.0", "0.200", "0.000"),
+    ("0.1 27.1", "-7.0 12.0", "0.200", "0.050"),
+    ("0.2 30.2", "-2.0 15.0", "0.150", "0.000"),
+    ("0.3 29.3", "1.0 16.0", "0.000", "0.000"),
+    ("0.4 30.4", "4.0 19.0", "0.000", "0.000"),
+    ("0.5 29.5", "8.0 22.0", "0.000", "0.000"),
+    ("0.6 30.6", "9.0 24.0", "0.000", "0.000"),
+    ("0.7 30.7", "9.0 25.0", "0.000", "0.000"),
+    ("0.8 29.8", "6.0 22.0", "0.000", "0.000"),
+    ("0.9 30.9", "3.0 18.0", "0.050", "0.000"),
+    ("0.10 29.10", "-1.0 15.0", "0.210", "0.000"),
+    ("0.11 30.11", "-5.0 13.0", "0.200", "0.000"),
+)
 
 WEATHER_TEMPLATE = (
     "\tweather={\n"
-    "\t\tperiod={\n"
-    "\t\t\tbetween={ 0.0 30.0 }\n"
-    "\t\t\ttemperature={ -6.0 12.0 }\n"
-    "\t\t\tno_phenomenon=0.500\n"
-    "\t\t\train_light=1.000\n"
-    "\t\t\train_heavy=0.150\n"
-    "\t\t\tsnow=0.200\n"
-    "\t\t\tblizzard=0.000\n"
-    "\t\t\tarctic_water=0.000\n"
-    "\t\t\tmud=0.300\n"
-    "\t\t\tsandstorm=0.000\n"
-    "\t\t\tmin_snow_level=0.000\n"
-    "\t\t}\n"
-    "\t}\n"
+    + "".join(
+        "\t\tperiod={\n"
+        "\t\t\tbetween={ %s }\n"
+        "\t\t\ttemperature={ %s }\n"
+        "\t\t\tno_phenomenon=0.500\n"
+        "\t\t\train_light=1.000\n"
+        "\t\t\train_heavy=0.150\n"
+        "\t\t\tsnow=%s\n"
+        "\t\t\tblizzard=%s\n"
+        "\t\t\tarctic_water=0.000\n"
+        "\t\t\tmud=0.300\n"
+        "\t\t\tsandstorm=0.000\n"
+        "\t\t\tmin_snow_level=0.000\n"
+        "\t\t}\n" % p
+        for p in _WEATHER_PERIODS
+    )
+    + "\t}\n"
 )
 
 
@@ -613,8 +699,7 @@ def write_strategic_regions(out_root, labels, groups=None, per_region=60):
             if not pids:
                 continue
             body = _region_body(rid, pids)
-            io.open(os.path.join(d, "%d-region.txt" % rid), "w", encoding="utf-8",
-                    newline="").write(body)
+            _write_text(os.path.join(d, "%d-region.txt" % rid), body)
             made += 1
             rid += 1
         return made
@@ -622,8 +707,7 @@ def write_strategic_regions(out_root, labels, groups=None, per_region=60):
         end = min(n, start + per_region - 1)
         pids = list(range(start, end + 1))
         body = _region_body(rid, pids)
-        io.open(os.path.join(d, "%d-region.txt" % rid), "w", encoding="utf-8",
-                newline="").write(body)
+        _write_text(os.path.join(d, "%d-region.txt" % rid), body)
         made += 1
         rid += 1
     return made
@@ -660,8 +744,7 @@ def write_supply_graph(map_dir, states, per_area=60):
                 "\tstates={\n%s\t}\n}\n") % (
             sid, sid, max(3, len(chunk)),
             "".join("\t\t%d\n" % s for s, _p in chunk))
-        io.open(os.path.join(d, "%d-SupplyArea.txt" % sid), "w", encoding="utf-8",
-                newline="").write(body)
+        _write_text(os.path.join(d, "%d-SupplyArea.txt" % sid), body)
         made += 1
         sid += 1
     # 补给节点：格式是「节点等级 省号」，等级几乎恒为 1
@@ -669,8 +752,7 @@ def write_supply_graph(map_dir, states, per_area=60):
     # 旧写法把**州号**写进了第一列，等于写出等级 1/2/3/4 —— 实测不是崩因，
     # 但等级不是这么用的。
     nodes = "".join("1 %d \n" % p[0] for s, p in states)
-    io.open(os.path.join(map_dir, "supply_nodes.txt"), "w", encoding="utf-8",
-            newline="").write(nodes)
+    _write_text(os.path.join(map_dir, "supply_nodes.txt"), nodes)
     return made
 
 
@@ -695,8 +777,7 @@ def write_supply_areas(out_root, labels, groups=None, per_area=120):
             body = ("supply_area={\n\tid=%d\n\tname=\"SUPPLYAREA_%d\"\n\tvalue=10\n"
                     "\tstates={\n%s\n\t}\n}\n") % (
                 sid, sid, "".join("\t\t%d\n" % x for x in pids))
-            io.open(os.path.join(d, "%d-SupplyArea.txt" % sid), "w", encoding="utf-8",
-                    newline="").write(body)
+            _write_text(os.path.join(d, "%d-SupplyArea.txt" % sid), body)
             made += 1
             sid += 1
         return made
@@ -706,8 +787,7 @@ def write_supply_areas(out_root, labels, groups=None, per_area=120):
         body = ("supply_area={\n\tid=%d\n\tname=\"SUPPLYAREA_%d\"\n\tvalue=10\n"
                 "\tstates={\n%s\n\t}\n}\n") % (
             sid, sid, "".join("\t\t%d\n" % x for x in states))
-        io.open(os.path.join(d, "%d-SupplyArea.txt" % sid), "w", encoding="utf-8",
-                newline="").write(body)
+        _write_text(os.path.join(d, "%d-SupplyArea.txt" % sid), body)
         made += 1
         sid += 1
     return made

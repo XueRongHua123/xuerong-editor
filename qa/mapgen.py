@@ -46,8 +46,14 @@ def _clean_tiny_sea(labels, n_land, sea_n, sea_ids, say=None, min_px=32):
     """
     def _nb_ids(mask):
         out = []
-        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            out.append(np.roll(labels, (dy, dx), axis=(0, 1))[mask])
+        if mask[1:, :].any():
+            out.append(labels[:-1, :][mask[1:, :]])
+        if mask[:-1, :].any():
+            out.append(labels[1:, :][mask[:-1, :]])
+        if mask[:, 1:].any():
+            out.append(labels[:, :-1][mask[:, 1:]])
+        if mask[:, :-1].any():
+            out.append(labels[:, 1:][mask[:, :-1]])
         return np.concatenate(out) if out else None
 
     lo, hi = n_land + 1, n_land + sea_n

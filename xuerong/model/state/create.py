@@ -5,8 +5,8 @@ import os
 import re
 
 from xuerong import state
-from xuerong.core.paths import (_read_bom_text, _write_bom_text, is_under_game,
-                                mod_layers)
+from xuerong.core.paths import (_read_bom_text, _replace_owner, _write_bom_text,
+                                effective_layer_files, is_under_game, mod_layers)
 from xuerong.model.history import snapshot
 from xuerong.model.map import _ensure_prov_rgb, _map_pick
 from xuerong.model.state._inj import _parse_state_provinces, _set_state_provinces
@@ -23,39 +23,73 @@ def _states_dir_for_write(root):
             return lay, d
     return None, None
 
-def _free_state_id(root=None):
+def _state_in_effective_bases(info, eff_bases):
+    """判断内存 state 条目是否位于 replace_path 生效层及其以上。"""
+    if not isinstance(info, dict) or not eff_bases:
+        return False
+    r = info.get("root")
+    if r:
+        try:
+            if os.path.normcase(os.path.abspath(r)) in eff_bases:
+                return True
+        except Exception:
+            pass
+    for key in ("path", "file"):
+        p = info.get(key)
+        if p and os.path.isabs(p):
+            try:
+                ap = os.path.normcase(os.path.abspath(p))
+            except Exception:
+                continue
+            for b in eff_bases:
+                if ap == b or ap.startswith(b + os.sep):
+                    return True
+    return False
+
+
+def _used_state_ids(root=None):
+    """收集生效层已占用州 ID 集合（遵守 replace_path="history/states"）。"""
     used = set()
-    for sid in (state.states() or {}).keys():
+    targets = [t for t in ([root] if root else (list(state.roots() or []) or [_map_pick(None)])) if t]
+    any_replaced = False
+    eff_bases = set()
+    for t in targets:
+        for _base, _d, fn in effective_layer_files("history/states", t):
+            m = re.match(r'^\s*(\d+)', fn)
+            if m:
+                try:
+                    used.add(int(m.group(1)))
+                except Exception:
+                    pass
+        owner = _replace_owner(t, "history/states")
+        if owner:
+            any_replaced = True
+            layers = mod_layers(t) or [t]
+            try:
+                idx = layers.index(owner)
+            except ValueError:
+                owner_norm = os.path.normcase(os.path.abspath(owner))
+                idx = next(
+                    (i for i, b in enumerate(layers)
+                     if b and os.path.normcase(os.path.abspath(b)) == owner_norm),
+                    None,
+                )
+            eff = layers[idx:] if idx is not None else [owner]
+            for b in eff:
+                if b:
+                    eff_bases.add(os.path.normcase(os.path.abspath(b)))
+    for sid, info in (state.states() or {}).items():
+        if any_replaced and not _state_in_effective_bases(info, eff_bases):
+            continue
         try:
             used.add(int(sid))
         except Exception:
             pass
-    targets = [root] if root else (list(state.roots() or []) or [_map_pick(None)])
-    seen_dirs = set()
-    for t in targets:
-        if not t:
-            continue
-        for lay in (mod_layers(t) or [t]):
-            if not lay:
-                continue
-            d = os.path.join(lay, "history", "states")
-            ab = os.path.abspath(d)
-            if ab in seen_dirs or not os.path.isdir(d):
-                continue
-            seen_dirs.add(ab)
-            try:
-                names = os.listdir(d)
-            except Exception:
-                continue
-            for fn in names:
-                if not fn.lower().endswith(".txt"):
-                    continue
-                m = re.match(r'^\s*(\d+)', fn)
-                if m:
-                    try:
-                        used.add(int(m.group(1)))
-                    except Exception:
-                        pass
+    return used
+
+
+def _free_state_id(root=None):
+    used = _used_state_ids(root)
     n = 1
     while n in used:
         n += 1
@@ -97,7 +131,10 @@ def state_create(provinces, root=None, name=None, category="rural", manpower=100
             new_id = int(sid)
         except Exception:
             return {"ok": False, "msg": "州 id 不合法"}
-        if str(new_id) in state.states() or new_id in state.states():
+        if _replace_owner(root, "history/states"):
+            if new_id in _used_state_ids(root):
+                return {"ok": False, "msg": "州 %d 已经存在" % new_id}
+        elif str(new_id) in state.states() or new_id in state.states():
             return {"ok": False, "msg": "州 %d 已经存在" % new_id}
 
     # 从原州移出

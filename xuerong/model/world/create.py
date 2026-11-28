@@ -188,28 +188,66 @@ def world_create(out_dir, source="procedural", width=1024, height=512,
         steps.append({"step": "读 definition.csv", "ok": False, "msg": str(e)})
         return done()
     land.sort()
+    prov_to_sr = {}
+    sr_dir = os.path.join(out_dir, "map", "strategicregions")
+    if os.path.isdir(sr_dir):
+        for fn in sorted(os.listdir(sr_dir)):
+            if not fn.lower().endswith(".txt"):
+                continue
+            fpath = os.path.join(sr_dir, fn)
+            if not os.path.isfile(fpath):
+                continue
+            try:
+                with io.open(fpath, "r", encoding="utf-8-sig", errors="replace") as _f:
+                    txt = _f.read()
+            except Exception:
+                continue
+            txt_clean = re.sub(r'#[^\r\n]*', '', txt)
+            if not re.search(r'(?m)^\s*strategic_region\s*=\s*\{', txt_clean):
+                continue
+            m_id = re.search(r'(?m)^\s*id\s*=\s*(\d+)', txt_clean)
+            if not m_id:
+                continue
+            rid = int(m_id.group(1))
+            m_pr = re.search(r'\bprovinces\s*=\s*\{([^}]*)\}', txt_clean)
+            if m_pr:
+                for tok in m_pr.group(1).split():
+                    if tok.isdigit():
+                        pid = int(tok)
+                        if pid > 0 and pid not in prov_to_sr:
+                            prov_to_sr[pid] = rid
+    sr_groups = {}
+    for pid in land:
+        sr_groups.setdefault(prov_to_sr.get(pid, 0), []).append(pid)
+
     made_states, first_state = 0, None
     state_map = []          # [(州号, [省号...])]，补给图要用真实州号
     try:
         step_n = int(per_state) if int(per_state) > 0 else 8
     except Exception:
         step_n = 8
-    for i in range(0, len(land), step_n):
-        pids = land[i:i + step_n]
-        if not pids:
-            continue
-        r = state_create(pids, root=out_dir,
-                         name="%s_%d" % (tag, made_states + 1),
-                         owner=tag)
-        if r.get("ok"):
-            made_states += 1
-            sid = r.get("id") or r.get("state") or made_states
-            state_map.append((sid, list(pids)))
-            if first_state is None:
-                first_state = sid
-        elif "已经存在" not in (r.get("msg") or ""):
-            steps.append({"step": "建州 %d" % (made_states + 1),
-                          "ok": False, "msg": r.get("msg") or ""})
+    stop_states = False
+    for rid in sorted(sr_groups):
+        r_land = sr_groups[rid]
+        for i in range(0, len(r_land), step_n):
+            pids = r_land[i:i + step_n]
+            if not pids:
+                continue
+            _sr = state_create(pids, root=out_dir,
+                               name="%s_%d" % (tag, made_states + 1),
+                               owner=tag)
+            if _sr.get("ok"):
+                made_states += 1
+                sid = _sr.get("id") or _sr.get("state") or made_states
+                state_map.append((sid, list(pids)))
+                if first_state is None:
+                    first_state = sid
+            elif "已经存在" not in (_sr.get("msg") or ""):
+                steps.append({"step": "建州 %d" % (made_states + 1),
+                              "ok": False, "msg": _sr.get("msg") or ""})
+                stop_states = True
+                break
+        if stop_states:
             break
     steps.append({"step": "建州", "ok": made_states > 0,
                   "msg": "建成 %d 个州，每州 %d 省" % (made_states, step_n)})
@@ -339,7 +377,7 @@ def world_create(out_dir, source="procedural", width=1024, height=512,
         _cen_notes = []
         if not cen:
             cen = _centroids_from_map(os.path.join(out_dir, "map"), notes=_cen_notes)
-        _sz = ((r or {}).get("width"), (r or {}).get("height"))
+        _sz = ((r or {}).get("width") or width, (r or {}).get("height") or height)
         mp = _mgw.write_map_positions(os.path.join(out_dir, "map"), cen,
                                       states=state_map,
                                       size=_sz if all(_sz) else None)

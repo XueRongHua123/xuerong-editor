@@ -224,7 +224,8 @@ def _text_for(sub, tag):
 
 def _write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    io.open(path, "w", encoding="utf-8", newline="").write(text)
+    with io.open(path, "w", encoding="utf-8", newline="") as _f:
+        _f.write(text)
 
 
 def write_all(mod_dir, tag="ZZV", dirs=None, overrides=None):
@@ -238,8 +239,19 @@ def write_all(mod_dir, tag="ZZV", dirs=None, overrides=None):
     for sub in (dirs or REPLACE_DIRS):
         fn = stub_name(sub)
         p = os.path.join(mod_dir, sub.replace("/", os.sep), fn)
-        text = ov.get(sub)
-        _write(p, text if text is not None else _text_for(sub, tag))
+        if sub not in ov:
+            d = os.path.dirname(p)
+            if os.path.isdir(d) and any(
+                f.lower().endswith(".txt") and f.lower() != fn.lower()
+                for f in os.listdir(d)
+            ):
+                continue
+            text = _text_for(sub, tag)
+        else:
+            text = ov[sub]
+            if text is None:
+                text = _text_for(sub, tag)
+        _write(p, text)
         made.append(sub + "/" + fn)
     return made
 
@@ -264,8 +276,9 @@ def check(mod_dir, dirs=None, tag=None):
         if sub == "common/national_focus":
             blob = ""
             for f in files:
-                blob += io.open(os.path.join(d, f), encoding="utf-8-sig",
-                                errors="replace").read()
+                with io.open(os.path.join(d, f), encoding="utf-8-sig",
+                             errors="replace") as _fh:
+                    blob += _fh.read()
             if "default = yes" not in blob:
                 out.append({"dir": sub, "level": "error",
                             "msg": "没有 default = yes 的国策树 —— 实测进游戏必崩，"
@@ -275,8 +288,9 @@ def check(mod_dir, dirs=None, tag=None):
                             "msg": "没有任何 focus_tree，只有样式文件"})
         if sub == "common/ai_strategy":
             for f in files:
-                raw = io.open(os.path.join(d, f), encoding="utf-8-sig",
-                              errors="replace").read()
+                with io.open(os.path.join(d, f), encoding="utf-8-sig",
+                             errors="replace") as _fh:
+                    raw = _fh.read()
                 if raw.strip().startswith("ai_strategy") and "zz" not in raw:
                     out.append({"dir": sub, "level": "warning",
                                 "msg": "`ai_strategy = { }` 会被引擎当成策略名，"

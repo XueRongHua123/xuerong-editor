@@ -15,6 +15,7 @@ level: PASS / WARN / FAIL
 import io
 import os
 import csv
+import re
 import struct
 
 try:
@@ -54,8 +55,8 @@ def _bmp_pixels(path):
     if info is None:
         return None
     if Image is not None:
-        im = Image.open(path)
-        a = np.array(im)
+        with Image.open(path) as im:
+            a = np.array(im)
         if info["bpp"] == 8:
             return a.astype(np.uint8)
         if a.ndim == 2:
@@ -78,7 +79,8 @@ def _bmp_pixels(path):
 
 def _read_text(path):
     try:
-        return io.open(path, "r", encoding="utf-8", errors="replace", newline="").read()
+        with io.open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
+            return f.read()
     except Exception:
         return None
 
@@ -388,16 +390,20 @@ def diagnose(map_dir):
     if _prov is not None and _prov.ndim == 3 and rows:
         _key = (_prov[:, :, 0].astype(np.int32) << 16) | \
                (_prov[:, :, 1].astype(np.int32) << 8) | _prov[:, :, 2].astype(np.int32)
-        _land_m = np.zeros(_key.shape, dtype=bool)
-        _sea_m = np.zeros(_key.shape, dtype=bool)
+        _lut = np.zeros(1 << 24, dtype=np.uint8)
         for r in rows:
             if r[0] == 0:
                 continue
+            if not (0 <= r[1] <= 255 and 0 <= r[2] <= 255 and 0 <= r[3] <= 255):
+                continue
             c = (r[1] << 16) | (r[2] << 8) | r[3]
             if r[4] == "land":
-                _land_m |= (_key == c)
+                _lut[c] = 1
             elif r[4] == "sea":
-                _sea_m |= (_key == c)
+                _lut[c] = 2
+        _cls = _lut[_key]
+        _land_m = (_cls == 1)
+        _sea_m = (_cls == 2)
 
         _rv = _bmp_pixels(os.path.join(map_dir, "rivers.bmp"))
         if _rv is None or _rv.ndim != 2:
@@ -452,6 +458,169 @@ def diagnose(map_dir):
             add(16, "PASS", "supply_nodes.txt 格式正确", "%d 行" % len(_sn))
     else:
         add(16, "WARN", "没有 supply_nodes.txt")
+
+    # 17 州 ID 连续性（当上级 mod 声明 replace_path="history/states" 且存在 history/states/ 时）
+    _mod_dir = os.path.dirname(os.path.abspath(map_dir))
+    _desc_p = os.path.join(_mod_dir, "descriptor.mod")
+    _states_dir = os.path.join(_mod_dir, "history", "states")
+    _desc_txt = _read_text(_desc_p) if os.path.isfile(_desc_p) else None
+    _has_state_rp = bool(
+        _desc_txt and re.search(
+            r'(?im)^\s*replace_path\s*=\s*"?history[/\\]states"?',
+            re.sub(r'#[^\r\n]*', '', _desc_txt),
+        )
+    )
+    if _has_state_rp and os.path.isdir(_states_dir):
+        _sids = []
+        for _fn in sorted(os.listdir(_states_dir)):
+            if not _fn.lower().endswith(".txt"):
+                continue
+            _stxt = _read_text(os.path.join(_states_dir, _fn)) or ""
+            if not re.search(r'(?m)^\s*state\s*=\s*\{', _stxt):
+                continue
+            for _m in re.finditer(r'(?m)^\s*id\s*=\s*(\d+)', _stxt):
+                _sids.append(int(_m.group(1)))
+        if not _sids:
+            add(17, "FAIL", "history/states 声明了 replace_path 但无有效州文件",
+                "会触发 读取地图失败 / PHYSFS_swapULE64 崩溃")
+        else:
+            _sid_set = set(_sids)
+            _max_sid = max(_sid_set)
+            _sgaps = [i for i in range(1, _max_sid + 1) if i not in _sid_set]
+            if _sgaps:
+                add(17, "FAIL", "history/states 州 ID 不连续",
+                    "共有 %d 个州，最大 ID=%d，缺口 %d 个（前几个 %s）—— "
+                    "replace_path=\"history/states\" 下断号会触发 读取地图失败 / PHYSFS_swapULE64 崩溃"
+                    % (len(_sid_set), _max_sid, len(_sgaps), _sgaps[:8]))
+            elif len(_sids) != len(_sid_set):
+                add(17, "FAIL", "history/states 存在重复州 ID",
+                    "共 %d 条州定义，仅 %d 个唯一 ID" % (len(_sids), len(_sid_set)))
+            else:
+                add(17, "PASS", "history/states 州 ID 从 1 连续",
+                    "1..%d 共 %d 个" % (_max_sid, len(_sid_set)))
+
+    # 18 weatherpositions.txt 规范（第 4 列 small/big，第 0 列在有效战略区 ID 集合内）
+    _wpp = os.path.join(map_dir, "weatherpositions.txt")
+    if os.path.isfile(_wpp):
+        _sr_dir = os.path.join(map_dir, "strategicregions")
+        _valid_sr = set()
+        if os.path.isdir(_sr_dir):
+            for _fn in sorted(os.listdir(_sr_dir)):
+                if not _fn.lower().endswith(".txt"):
+                    continue
+                _rtxt = _read_text(os.path.join(_sr_dir, _fn)) or ""
+                if not re.search(r'(?m)^\s*strategic_region\s*=\s*\{', _rtxt):
+                    continue
+                _rm = re.search(r'(?m)^\s*id\s*=\s*(\d+)', _rtxt)
+                if _rm:
+                    _valid_sr.add(int(_rm.group(1)))
+        _wp_rows = 0
+        _bad_kinds = []
+        _bad_ids = []
+        _bad_fmt = []
+        for _ln in (_read_text(_wpp) or "").splitlines():
+            _s = _ln.strip()
+            if not _s or _s.startswith("#"):
+                continue
+            _wp_rows += 1
+            _cols = _s.split(";")
+            if len(_cols) < 5:
+                _bad_fmt.append(_s[:40])
+                continue
+            _kind = _cols[4].strip().lower()
+            if _kind not in ("small", "big"):
+                _bad_kinds.append(_cols[4].strip())
+            try:
+                _rid = int(_cols[0].strip())
+                if _valid_sr and _rid not in _valid_sr:
+                    _bad_ids.append(_rid)
+            except Exception:
+                _bad_fmt.append(_s[:40])
+        if _bad_kinds or _bad_ids or _bad_fmt:
+            _parts = []
+            if _bad_kinds:
+                _parts.append("第 4 列应为 small/big，发现 %s" % (_bad_kinds[:4],))
+            if _bad_ids:
+                _parts.append("战略区 ID 越界 %d 条（前几个 %s）" % (len(_bad_ids), _bad_ids[:6]))
+            if _bad_fmt:
+                _parts.append("格式异常 %s" % (_bad_fmt[:3],))
+            add(18, "WARN", "weatherpositions.txt 存在不规范条目", "；".join(_parts))
+        else:
+            add(18, "PASS", "weatherpositions.txt 规范正确", "%d 行" % _wp_rows)
+
+    # 19 州不跨战略区（当上级 mod 存在 history/states/*.txt 且存在 map/strategicregions/*.txt）
+    _sr_dir19 = os.path.join(map_dir, "strategicregions")
+    if os.path.isdir(_states_dir) and os.path.isdir(_sr_dir19):
+        _sr_files19 = [fn for fn in sorted(os.listdir(_sr_dir19)) if fn.lower().endswith(".txt")]
+        _st_files19 = [fn for fn in sorted(os.listdir(_states_dir)) if fn.lower().endswith(".txt")]
+        if _sr_files19 and _st_files19:
+            _prov_to_sr19 = {}
+            for _fn in _sr_files19:
+                _rtxt = re.sub(r'#[^\r\n]*', '', _read_text(os.path.join(_sr_dir19, _fn)) or "")
+                if not re.search(r'(?m)^\s*strategic_region\s*=\s*\{', _rtxt):
+                    continue
+                _rm = re.search(r'(?m)^\s*id\s*=\s*(\d+)', _rtxt)
+                if not _rm:
+                    continue
+                _rid = int(_rm.group(1))
+                _pm = re.search(r'\bprovinces\s*=\s*\{([^}]*)\}', _rtxt)
+                if _pm:
+                    for _tok in _pm.group(1).split():
+                        if _tok.isdigit():
+                            _pid = int(_tok)
+                            if _pid > 0 and _pid not in _prov_to_sr19:
+                                _prov_to_sr19[_pid] = _rid
+            _checked_states19 = 0
+            _cross_states19 = []
+            for _fn in _st_files19:
+                _stxt = re.sub(r'#[^\r\n]*', '', _read_text(os.path.join(_states_dir, _fn)) or "")
+                if not re.search(r'(?m)^\s*state\s*=\s*\{', _stxt):
+                    continue
+                _sm = re.search(r'(?m)^\s*id\s*=\s*(\d+)', _stxt)
+                _sid = int(_sm.group(1)) if _sm else 0
+                _pm = re.search(r'\bprovinces\s*=\s*\{([^}]*)\}', _stxt)
+                if not _pm:
+                    continue
+                _checked_states19 += 1
+                _rids = sorted({
+                    _prov_to_sr19[int(_tok)]
+                    for _tok in _pm.group(1).split()
+                    if _tok.isdigit() and int(_tok) in _prov_to_sr19
+                })
+                if len(_rids) >= 2:
+                    _cross_states19.append((_sid, _rids))
+            if _prov_to_sr19 and _checked_states19 > 0:
+                if _cross_states19:
+                    _sample = ", ".join(
+                        "州 %d→战略区%s" % (s, rs) for s, rs in _cross_states19[:4]
+                    )
+                    add(19, "FAIL", "存在跨多个战略区的州",
+                        "共 %d 个州跨越 2 个及以上战略区（%s）—— "
+                        "会触发 MAP_ERROR / 读取地图失败"
+                        % (len(_cross_states19), _sample))
+                else:
+                    add(19, "PASS", "州与战略区归属一致（无跨区州）",
+                        "已校验 %d 个州，均不跨战略区" % _checked_states19)
+
+    # 20 禁止跨地图东西/南北接缝的包裹省（同时接触 x=0 与 x=w-1，或 y=0 与 y=h-1）
+    if pix is not None and pix.ndim == 3 and pix.shape[0] > 1 and pix.shape[1] > 1:
+        _k20 = ((pix[:, :, 0].astype(np.int32) << 16)
+                | (pix[:, :, 1].astype(np.int32) << 8)
+                | pix[:, :, 2].astype(np.int32))
+        _lr_wrap = sorted(set(np.unique(_k20[:, 0]).tolist()) & set(np.unique(_k20[:, -1]).tolist()))
+        _tb_wrap = sorted(set(np.unique(_k20[0, :]).tolist()) & set(np.unique(_k20[-1, :]).tolist()))
+        _wrap_hits = []
+        for _tag20, _wks in (("东西缝", _lr_wrap), ("南北缝", _tb_wrap)):
+            for _wk in _wks:
+                _rgb = ((_wk >> 16) & 255, (_wk >> 8) & 255, _wk & 255)
+                _pid = cols.get(_rgb)
+                _wrap_hits.append("%s 省%s%s" % (_tag20, _pid if _pid is not None else "?", _rgb))
+        if _wrap_hits:
+            add(20, "FAIL", "存在跨地图接缝的包裹省",
+                "共 %d 处同省同时接触对侧边缘（%s）—— 会触发 borders 构建异常与主菜单渲染崩溃（+17823347）"
+                % (len(_wrap_hits), "、".join(_wrap_hits[:5])))
+        else:
+            add(20, "PASS", "无跨地图接缝包裹省", "东西/南北边缘均无同色省跨缝")
 
     fails = [i for i in items if i["level"] == "FAIL"]
     warns = [i for i in items if i["level"] == "WARN"]

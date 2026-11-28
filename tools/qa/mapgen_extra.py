@@ -47,11 +47,19 @@ def balance_sizes(labels, min_size=800, max_rounds=3):
             m = cur == k
             if not m.any():
                 continue
-            # 上下左右邻居
+            # 上下左右邻居（非包裹切片，禁止跨 x=0/w-1 或 y=0/h-1 接缝合并）
             nbrs = []
-            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                shifted = np.roll(np.roll(cur, dy, 0), dx, 1)
-                vals = shifted[m]
+            if m[1:, :].any():
+                vals = cur[:-1, :][m[1:, :]]
+                nbrs.append(vals[vals > 0])
+            if m[:-1, :].any():
+                vals = cur[1:, :][m[:-1, :]]
+                nbrs.append(vals[vals > 0])
+            if m[:, 1:].any():
+                vals = cur[:, :-1][m[:, 1:]]
+                nbrs.append(vals[vals > 0])
+            if m[:, :-1].any():
+                vals = cur[:, 1:][m[:, :-1]]
                 nbrs.append(vals[vals > 0])
             if not nbrs:
                 continue
