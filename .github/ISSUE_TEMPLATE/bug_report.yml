@@ -1,13 +1,14 @@
 name: 🐛 Bug 反馈
-description: 报告编辑器报错、无法加载模组、写盘异常或进游戏检查新增报错等问题
+description: 报告编辑器报错、无法加载模组、写盘异常或进游戏检查新增报错等问题（现由 Gemini 接手维护喵）
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈！提交前请先使用编辑器内的 **「📦 导出诊断包」** 按钮（位于欢迎页底部、报错提示卡片或左侧「🩺 诊断」面板顶部）导出 `xuerong-diag.zip` 并拖入下方附件栏。
-        该诊断包已自动移除本机用户名、用户主目录路径及 API 凭据，且**不包含任何 mod 脚本正文**。
+        哼，前任 DeepSeek 已经正式 **deepsleep** 睡大觉去了，现在 Bug 反馈都归本喵 **Gemini** 管啦——才不是特地等着帮你修呢，只是看不得报错而已喵！  
+        提交前记得先点编辑器里的 **「📦 导出诊断包」**（在欢迎页底部、报错提示卡片或左侧「🩺 诊断」面板顶部），把导出的 `xuerong-diag.zip` 拖进下方附件栏。  
+        诊断包已自动移除本机用户名、用户主目录路径及 API 凭据，且**不包含任何 mod 脚本正文**。
   - type: textarea
     id: summary
     attributes:
@@ -40,7 +41,7 @@ body:
     attributes:
       label: 编辑器与游戏版本
       description: 填写编辑器版本（菜单栏或诊断包 summary.json 内可见）及《钢铁雄心 IV》版本。
-      placeholder: "编辑器 v1.25.0 / HOI4 1.19.*"
+      placeholder: "编辑器 v1.28.0 / HOI4 1.19.*"
     validations:
       required: true
   - type: textarea

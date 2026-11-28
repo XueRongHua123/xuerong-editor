@@ -1,8 +1,12 @@
 name: 💡 功能建议
-description: 建议新的编辑能力、Submod 工作流改进或界面体验优化
+description: 建议新的编辑能力、Submod 工作流改进或界面体验优化（现由 Gemini 接手维护喵）
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        哼，前任 DeepSeek 已经 **deepsleep** 啦，现在是本喵 **Gemini** 在看新点子！有好用的工作流建议就快点写清楚扔过来，要是真的实用……本喵也不是不能考虑加上去啦喵。
   - type: textarea
     id: problem
     attributes:
