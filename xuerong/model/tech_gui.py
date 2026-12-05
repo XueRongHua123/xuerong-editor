@@ -75,6 +75,12 @@ def _ensure_rel_writable(root, rel):
     with io.open(src, encoding="utf-8-sig", errors="replace") as _fh:
         text = _fh.read()
     _atomic_write(dst, text.encode("utf-8"))
+    from xuerong.core.adopt_base import record_adopt_base
+    record_adopt_base(
+        top, rel_n, src,
+        src_root=_src_root, mode="cow",
+        is_game=is_under_game(_src_root) if _src_root else None,
+    )
     return top, dst, ""
 
 

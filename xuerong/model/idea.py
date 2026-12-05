@@ -274,16 +274,23 @@ def _adopt_idea_rel(root, rel):
         return top, dst, ""
     cands = []
     if root:
-        cands.append(os.path.join(root, rel))
+        cands.append((root, os.path.join(root, rel)))
     for b in reversed(mod_layers(top) or []):
         if b:
-            cands.append(os.path.join(b, rel))
-    src = next((c for c in cands if os.path.isfile(c)), None)
-    if not src:
+            cands.append((b, os.path.join(b, rel)))
+    hit = next(((b, c) for b, c in cands if os.path.isfile(c)), None)
+    if not hit:
         return None, None, "找不到文件：" + rel
+    src_root, src = hit
     os.makedirs(os.path.dirname(dst) or top, exist_ok=True)
     import shutil as _sh
     _sh.copyfile(src, dst)
+    from xuerong.core.adopt_base import record_adopt_base
+    record_adopt_base(
+        top, rel, src,
+        src_root=src_root, mode="cow",
+        is_game=is_under_game(src_root) if src_root else None,
+    )
     return top, dst, ""
 
 
@@ -295,6 +302,7 @@ def save_idea(root, rel, oid, rawtext, props=None, picture=""):
         not root
         or is_under_game(root)
         or is_readonly_mod(root)
+        or paths.has_covering_writable_submod(root)
         or (bool(explicit) and os.path.abspath(root) not in explicit)
     )
     path = os.path.join(root, rel) if root else ""
@@ -375,7 +383,13 @@ def delete_idea(root, rel, oid):
     if not rel or not oid:
         return False, "参数不完整"
     path = os.path.join(root, rel) if root else ""
-    if not path or not os.path.isfile(path) or is_under_game(root or ""):
+    if (
+        not path
+        or not os.path.isfile(path)
+        or is_under_game(root or "")
+        or is_readonly_mod(root or "")
+        or paths.has_covering_writable_submod(root)
+    ):
         _top, path, err = _adopt_idea_rel(root, rel)
         if not path:
             return False, err

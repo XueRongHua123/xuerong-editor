@@ -30,7 +30,7 @@ from xuerong.state import (STATE_CATEGORIES, STATE_BUILDINGS, STATE_BUILDING_MET
                           PROV_BUILDING_META, RESOURCE_META, STATE_RESOURCES,
                           DECISION_SKIP, DECISION_SCALARS,
                           CHAR_TYPES, PORTRAIT_W, PORTRAIT_H, PORTRAIT_SMALL)
-from xuerong.core import paths as _paths
+from xuerong.core import paths as _paths, adopt_base as _adopt_base
 from xuerong.core.text import (set_scalar, remove_block, braces_balanced, set_raw_block,
                                _first, _first_in, apply_modifier_props,
                                _strip_keep_len, strip_comments, brace_match, unq,
@@ -3283,25 +3283,23 @@ def adopt_dir(mod_root, sub, force=False, reload=True):
                 "msg": "自己的 mod 里已经有 %s（%d 个文件），接管会覆盖同名文件" % (
                     sub, len(os.listdir(dst_d)))}
 
-    # 全量拷贝（必须递归：common/decisions 有 categories 子目录，
-    # common/characters 有 dynasty 之类的子目录，只拷一层会让这些定义全部丢失，
-    # 游戏加载时报 Invalid Decision Category / Unknown character 之类）
+    # 全量拷贝（必须递归保留子目录如 common/decisions/categories、common/characters/dynasty）
     os.makedirs(dst_d, exist_ok=True)
-    copied = 0
+    copied, adopted_items = 0, []
     for root_dir, _dirs, files in os.walk(src_d):
         rel = os.path.relpath(root_dir, src_d)
         dst_dir = dst_d if rel == "." else os.path.join(dst_d, rel)
         os.makedirs(dst_dir, exist_ok=True)
         for fn in files:
-            sp = os.path.join(root_dir, fn)
-            dp = os.path.join(dst_dir, fn)
+            sp, dp = os.path.join(root_dir, fn), os.path.join(dst_dir, fn)
             try:
                 if force or not os.path.exists(dp):
-                    import shutil as _sh
-                    _sh.copyfile(sp, dp)
+                    shutil.copyfile(sp, dp)
                     copied += 1
+                    adopted_items.append((sub + "/" + (fn if rel == "." else rel.replace("\\", "/") + "/" + fn), sp))
             except Exception:
                 pass
+    _adopt_base.record_adopt_batch(top, adopted_items, src_root=src, mode="adopt_dir", overwrite=bool(force), is_game=is_under_game(src))
 
     # 在 descriptor.mod 里加 replace_path
     desc_path = os.path.join(top, "descriptor.mod")
@@ -8774,8 +8772,10 @@ def _adopt_file(dst_root, src_root, rel):
                 raw = _fh.read()
             if raw.startswith(b"\xef\xbb\xbf"):
                 _atomic_write(d, raw[3:])
+                _adopt_base.record_adopt_base(dst_root, rel, s, src_root=src_root, mode="cow", is_game=is_under_game(src_root))
                 return True
         shutil.copy2(s, d)
+        _adopt_base.record_adopt_base(dst_root, rel, s, src_root=src_root, mode="cow", is_game=is_under_game(src_root))
         return True
     except Exception:
         return False

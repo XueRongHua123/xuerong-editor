@@ -6,7 +6,8 @@
 async function loadData(){ const r = await fetch('/api/data'); DATA = await r.json(); dirty.clear(); linkSrc = null; selId = null; cpCache = null; COUNTRY_DATA = null; LINT_DATA = null; if(!DATA.trees || current >= DATA.trees.length) current = 0; renderAll(); applySavedSkin(); updateWelcome(); if(typeof renderGuide === 'function') renderGuide(); if(typeof updateSourceBox === 'function') updateSourceBox(); if(typeof bindOptions === 'function') bindOptions(); if(typeof bindStepBar === 'function'){ bindStepBar(); renderStepBar(); }
   if(typeof bindGuideToggles === 'function') bindGuideToggles(); if(typeof loadOptions === 'function') loadOptions(); const _fp=document.getElementById('ftPick'); if(_fp){ delete _fp.dataset.loaded; _fp.innerHTML=''; } const _fsvg=document.getElementById('ftSvg'); if(_fsvg) _fsvg.innerHTML=''; const _finfo=document.getElementById('ftInfo'); if(_finfo) _finfo.textContent='';
   if(typeof window.techRefreshFolders === 'function') window.techRefreshFolders();
-  if(typeof window.mapRefreshTerrainTypes === 'function') window.mapRefreshTerrainTypes(); }
+  if(typeof window.mapRefreshTerrainTypes === 'function') window.mapRefreshTerrainTypes();
+  if(typeof window.refreshUpstreamSyncBadge === 'function') window.refreshUpstreamSyncBadge(); }
 
 // 启动等待：后端 main() 现在先起端口、再在后台线程里读 mod，所以页面会先出来。
 // 加载期间数据类 /api/* 一律回 503（reload_data 要原地清 12 个容器，读到半清空的会崩），

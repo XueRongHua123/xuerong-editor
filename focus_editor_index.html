@@ -63,6 +63,10 @@ window.onerror = function(m, s, l, c){
         <button class="btn" id="layerViewBtn" style="flex:1">📚 叠加链与文件</button>
         <button class="btn" id="objDiffBtn" style="flex:1">🔍 对象覆盖对比</button>
       </div>
+      <button class="btn us-entry-btn" id="upstreamSyncBtn" style="width:100%;margin-top:6px">
+        <span>🔄 父 mod 更新检查</span>
+        <span id="upstreamSyncBadge" class="us-badge" style="display:none">0</span>
+      </button>
       <button class="btn" id="publishBtn" style="width:100%;margin-top:6px">📦 打包发布 mod（工坊就绪）</button>
       <div class="src-opts">
         <label class="src-opt"><input type="checkbox" id="optDep" checked>带上依赖的 mod
@@ -488,6 +492,67 @@ window.onerror = function(m, s, l, c){
           <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding-top:4px;border-top:1px solid var(--line)">
             <button class="btn" id="pubPatchZipBtn" title="仅将本次编辑器会话改动过的文件打包为补丁 zip">📦 仅导出本次改动覆盖包 (.zip)</button>
             <button class="btn primary" id="pubRunBtn">🚀 导出工坊就绪目录</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="upstreamSyncModal">
+      <div class="cm-card" style="width:min(1160px,calc(100% - 40px));height:min(840px,calc(100% - 40px))">
+        <div class="cm-head">
+          <b>父 mod 更新检查与三方合并</b>
+          <span id="usSummary" class="lc-badge">准备中…</span>
+          <button class="btn" id="usRefresh" style="margin-left:auto">重新扫描</button>
+          <button class="btn" id="usClose">关闭</button>
+        </div>
+        <div class="lc-wrap">
+          <div class="lc-toolbar">
+            <select id="usStatus" class="btn">
+              <option value="actionable">全部待处理文件</option>
+              <option value="conflict">存在冲突</option>
+              <option value="auto_mergeable">可自动合并</option>
+              <option value="parent_only">仅父层更新</option>
+              <option value="parent_removed">父层已删除</option>
+              <option value="no_base">无基线记录</option>
+              <option value="all">全部文件（含无需处理）</option>
+            </select>
+            <input id="usQuery" placeholder="搜索文件路径（如 common/national_focus、events/、.yml）…">
+            <select id="usDir" class="btn">
+              <option value="">全部目录</option>
+            </select>
+          </div>
+          <div id="usStat" class="lc-stat"></div>
+          <div class="us-body">
+            <div id="usList" class="us-list"></div>
+            <div id="usDetail" class="us-detail">
+              <div id="usEmptyHint" class="us-empty">请从左侧选择一个文件查看上游差异与合并预览</div>
+              <div id="usDetailInner" class="us-detail-inner" style="display:none">
+                <div id="usDetailMeta" class="us-detail-meta"></div>
+                <div id="usObjSummary" class="us-obj-summary" style="display:none"></div>
+                <div class="us-tabs">
+                  <button class="btn" id="usTabParent">父层变更 (BASE→PARENT)</button>
+                  <button class="btn" id="usTabMine">我的改动 (BASE→MINE)</button>
+                  <button class="btn" id="usTabMerge">三方合并 / 冲突解决</button>
+                  <button class="btn" id="usTabDiff2">直接对比 (MINE→PARENT)</button>
+                </div>
+                <pre id="usDiffView" class="us-diff"></pre>
+                <div id="usMergeBox" class="us-merge-box" style="display:none">
+                  <div id="usConflictBanner" class="us-banner"></div>
+                  <div id="usConflictTools" class="us-conflict-tools" style="display:none">
+                    <span class="us-note">快捷裁决全部冲突块：</span>
+                    <button class="btn" id="usResolveMine">全部取我的 (MINE)</button>
+                    <button class="btn" id="usResolveParent">全部取父层 (PARENT)</button>
+                  </div>
+                  <textarea id="usMergeEditor" class="us-editor" spellcheck="false"></textarea>
+                </div>
+                <div id="usBinaryBox" class="us-banner" style="display:none"></div>
+                <div class="us-actions">
+                  <button class="btn primary" id="usBtnApplyMerge">应用三方合并</button>
+                  <button class="btn" id="usBtnTakeParent">采用父层最新</button>
+                  <button class="btn" id="usBtnKeepMine">保留我的并更新基线</button>
+                  <button class="btn" id="usBtnOpenDomain" style="margin-left:auto">打开对应编辑域</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -2097,6 +2162,7 @@ window.onerror = function(m, s, l, c){
 <script src="/web/js/20-panels.js"></script>
 <script src="/web/js/21-tools.js"></script>
 <script src="/web/js/22-data.js"></script>
+<script src="/web/js/23-upstream-sync.js"></script>
 <script src="/web/js/30-ai.js"></script>
 <script src="/web/js/40-guide.js"></script>
 <script src="/web/js/50-mascot.js"></script>

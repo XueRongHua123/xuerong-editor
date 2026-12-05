@@ -31,7 +31,7 @@ _UTF8_BOM = b"\xef\xbb\xbf"
 
 _SKIP_DIR_NAMES = {
     "__pycache__", ".git", ".svn", ".hg", ".vscode", ".idea",
-    ".xr_backups", "backup", "backups", "output", "history",
+    ".xuerong", ".xr_backups", "backup", "backups", "output", "history",
     "cache", "focus_editor_exports", "map_cache", "tmp",
 }
 _SKIP_FILE_NAMES = {
@@ -251,11 +251,16 @@ def _scan_mod_tree(mod_root, picture_rel="thumbnail.png"):
                 skipped_cnt = 0
                 for _c2, _d2, _f2 in os.walk(full_d):
                     skipped_cnt += len(_f2)
+                detail = (
+                    "编辑器接管基线元数据（含 %d 个文件）" % skipped_cnt
+                    if low_d == ".xuerong"
+                    else "编辑器/缓存/隐藏目录（含 %d 个文件）" % skipped_cnt
+                )
                 excluded.append({
                     "rel": rel_d + "/",
                     "reason": "skip_dir",
                     "count": skipped_cnt,
-                    "detail": "编辑器/缓存/隐藏目录（含 %d 个文件）" % skipped_cnt,
+                    "detail": detail,
                 })
             else:
                 kept_dirs.append(d)

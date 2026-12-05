@@ -14,7 +14,9 @@ from xuerong.api.router import get, post, prefix
 from xuerong.core import facade_bridge as LG
 from xuerong import state
 from xuerong.core.paths import (
-    _LAYERS_CACHE, _MOD_ORDER_CACHE, _save_options)
+    _LAYERS_CACHE, _MOD_ORDER_CACHE, _save_options, invalidate_chain_cache)
+from xuerong.model import object_diff as _object_diff
+from xuerong.model import upstream_sync as _upstream_sync
 from xuerong.model.diagnose import diagnose
 from xuerong.model.focus import save_focus
 from xuerong.model.history import redo_last, undo_last
@@ -366,3 +368,43 @@ def r_api_support_bundle(h, path_only):
 @prefix("/api/data")
 def rp_api_data(h, path_only):
     h._send(LG.data_payload())
+
+
+@get("/api/upstream_sync")
+def r_api_upstream_sync(h, path_only):
+    qs = parse_qs(urlparse(h.path).query)
+    try:
+        lim = int(qs.get("limit", ["200"])[0] or 200)
+    except Exception:
+        lim = 200
+    h._send(_upstream_sync.scan_upstream_sync(
+        root=unquote(qs.get("root", [""])[0]) or None,
+        status_filter=qs.get("status", ["all"])[0],
+        dir_filter=unquote(qs.get("dir", [""])[0]),
+        query=unquote(qs.get("q", [""])[0]),
+        limit=lim,
+    ))
+
+
+@get("/api/upstream_sync/detail")
+def r_api_upstream_sync_detail(h, path_only):
+    qs = parse_qs(urlparse(h.path).query)
+    h._send(_upstream_sync.detail_upstream_sync(
+        rel=unquote(qs.get("file", [""])[0]),
+        root=unquote(qs.get("root", [""])[0]) or None,
+    ))
+
+
+@post("/api/upstream_sync/apply")
+def r_api_upstream_sync_apply(h, body):
+    res = _upstream_sync.apply_upstream_sync(
+        rel=body.get("file") or "",
+        action=body.get("action") or "",
+        root=body.get("root") or None,
+        custom_text=body.get("custom_text"),
+    )
+    if res.get("ok") and res.get("need_reload") and body.get("reload", True):
+        invalidate_chain_cache()
+        _object_diff.invalidate_object_cache()
+        LG.reload_data()
+    h._send(res)

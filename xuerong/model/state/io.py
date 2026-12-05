@@ -235,11 +235,18 @@ def state_save(sid, fields, reload=True):
 
     # 目标层还没有这个文件时，从原位置复制一份，保留未改动的字段
     if not os.path.exists(os.path.join(root, rel)):
-        _src = os.path.join(s.get("root") or "", s.get("file") or "")
+        _src_root = s.get("root") or ""
+        _src = os.path.join(_src_root, s.get("file") or "")
         if os.path.exists(_src):
             try:
                 import shutil as _sh2
                 _sh2.copyfile(_src, os.path.join(root, rel))
+                from xuerong.core.adopt_base import record_adopt_base
+                record_adopt_base(
+                    root, rel, _src,
+                    src_root=_src_root or None, mode="cow",
+                    is_game=is_under_game(_src_root) if _src_root else None,
+                )
             except Exception:
                 pass
     p = os.path.join(root, rel)

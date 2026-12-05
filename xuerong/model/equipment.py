@@ -501,7 +501,7 @@ def save_equipment(root, rel, eid, raw, name="", desc="", name_ja="", desc_ja=""
 
 def _ensure_script_enum_equipment(root, eid):
     """确保新装备 id 登记在 script_enum_equipment_bonus_type，避免 HOI4 启动报错。"""
-    src, _ = paths._layers_find("common/script_enums.txt", paths.mod_layers(root))
+    src, _sr = paths._layers_find("common/script_enums.txt", paths.mod_layers(root))
     if not src or not os.path.isfile(src):
         return
     dst = os.path.join(root, "common", "script_enums.txt")
@@ -510,6 +510,12 @@ def _ensure_script_enum_equipment(root, eid):
         with io.open(src, "rb") as f:
             raw = f.read()
         _atomic_write(dst, raw)
+        from xuerong.core.adopt_base import record_adopt_base
+        record_adopt_base(
+            root, "common/script_enums.txt", src,
+            src_root=_sr, mode="cow",
+            is_game=is_under_game(_sr) if _sr else None,
+        )
     with io.open(dst, encoding="utf-8-sig", errors="replace", newline="") as f:
         txt = f.read()
     m = re.search(r'(?m)^\s*script_enum_equipment_bonus_type\s*=\s*\{', txt)

@@ -572,13 +572,14 @@ def _adopt_rel_to_top(root, rel):
     norm_rel = rel.replace("\\", "/")
     cands = []
     if root:
-        cands.append(os.path.join(root, rel))
+        cands.append((root, os.path.join(root, rel)))
     for b in reversed(paths.mod_layers(top) or []):
         if b:
-            cands.append(os.path.join(b, norm_rel.replace("/", os.sep)))
-    src = next((c for c in cands if os.path.isfile(c)), None)
-    if not src:
+            cands.append((b, os.path.join(b, norm_rel.replace("/", os.sep))))
+    hit = next(((b, c) for b, c in cands if os.path.isfile(c)), None)
+    if not hit:
         return None, "找不到文件：" + rel
+    src_root, src = hit
     os.makedirs(os.path.dirname(dst) or top, exist_ok=True)
     if not norm_rel.lower().endswith(".yml"):
         with io.open(src, "rb") as _rf:
@@ -589,6 +590,12 @@ def _adopt_rel_to_top(root, rel):
     else:
         import shutil as _sh
         _sh.copyfile(src, dst)
+    from xuerong.core.adopt_base import record_adopt_base
+    record_adopt_base(
+        top, norm_rel, src,
+        src_root=src_root, mode="cow",
+        is_game=paths.is_under_game(src_root) if src_root else None,
+    )
     return dst, ""
 
 
@@ -635,6 +642,7 @@ def save_event(root, rel, eid, raw, title="", desc="", title_ja="", desc_ja="",
         not root
         or is_under_game(root)
         or is_readonly_mod(root)
+        or paths.has_covering_writable_submod(root)
         or (bool(explicit) and os.path.abspath(root) not in explicit)
     )
     path = os.path.join(root, rel) if root else ""
@@ -759,7 +767,13 @@ def delete_event(root, rel, eid):
     if not rel or not eid:
         return False, "参数不完整"
     path = os.path.join(root, rel) if root else ""
-    if not path or not os.path.isfile(path) or is_under_game(root or ""):
+    if (
+        not path
+        or not os.path.isfile(path)
+        or is_under_game(root or "")
+        or is_readonly_mod(root or "")
+        or paths.has_covering_writable_submod(root)
+    ):
         path, err = _adopt_rel_to_top(root, rel)
         if not path:
             return False, err

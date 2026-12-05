@@ -8,7 +8,7 @@
 重跑 `python work/tools/gen_changelog.py` 会按 `qa/release_notes_v*.md` 重新生成；
 「未发布」那段是手工维护的，脚本会原样保留。
 
-共 184 个已发布版本，最新 v1.28.0。
+共 185 个已发布版本，最新 v1.29.0。
 
 ## 未发布（开发中）
 
@@ -21,6 +21,7 @@
 
 | 版本 | 摘要 |
 |---|---|
+| [v1.29.0](work/qa/release_notes_v129000.md) | 本版本为 Submod 工作台上线完整的「父 mod 更新跟随」能力，涵盖写时接管基线账本、纯 Python 行级三方合并与双主题冲突裁决面板，同时修复双可写层加载时事件与国家… |
 | [v1.28.0](work/qa/release_notes_v128000.md) | 本版本彻底定位并修复「造一个新世界」自制地图进游戏崩溃的 4 类根因，原生零手改双尺寸世界首次打通《钢铁雄心 IV》1.19 实机主菜单 L3，同时完成坐标表、天气周期与 ma… |
 | [v1.27.1](work/qa/release_notes_v127100.md) | 本版本围绕 Kaiserreich、Millennium Dawn 与 TNO 三大异构大型模组完成《钢铁雄心 IV》1.19 实机主菜单 L3 零新增报错闭环，同时修复书签跨… |
 | [v1.27.0](work/qa/release_notes_v127000.md) | 本版本完成地图编辑全部 8 个子域的《钢铁雄心 IV》1.19 实机主菜单 L3 验证并摘除地图主入口实验性标签，同时针对 Kaiserreich、Millennium Daw… |

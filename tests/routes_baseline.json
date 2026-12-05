@@ -1,8 +1,8 @@
 {
  "schema": 2,
- "recorded_at": "2026-11-22 15:25:40",
+ "recorded_at": "2026-12-05 23:53:10",
  "counts": {
-  "OK": 226,
+  "OK": 229,
   "INTERNAL": 0,
   "HTTP500": 0,
   "DEAD": 0,
@@ -975,6 +975,12 @@
    "status": 200,
    "msg": ""
   },
+  "POST /api/upstream_sync/apply": {
+   "method": "POST",
+   "state": "OK",
+   "status": 200,
+   "msg": ""
+  },
   "POST /api/variant_save": {
    "method": "POST",
    "state": "OK",
@@ -1360,6 +1366,18 @@
    "msg": ""
   },
   "GET /api/update": {
+   "method": "GET",
+   "state": "OK",
+   "status": 200,
+   "msg": ""
+  },
+  "GET /api/upstream_sync": {
+   "method": "GET",
+   "state": "OK",
+   "status": 200,
+   "msg": ""
+  },
+  "GET /api/upstream_sync/detail": {
    "method": "GET",
    "state": "OK",
    "status": 200,

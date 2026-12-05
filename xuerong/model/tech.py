@@ -277,6 +277,12 @@ def _ensure_tech_file_writable(root, rel, tid=None):
         with io.open(src, encoding="utf-8-sig", errors="replace") as _fh:
             txt = _fh.read()
         _atomic_write(dst, txt.encode("utf-8"))
+        from xuerong.core.adopt_base import record_adopt_base
+        record_adopt_base(
+            top, rel_n, src,
+            src_root=_sr, mode="cow",
+            is_game=is_under_game(_sr) if _sr else None,
+        )
     return top, dst, rel_n, ""
 
 

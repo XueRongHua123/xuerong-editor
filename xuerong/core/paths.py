@@ -21,6 +21,7 @@ import shutil
 import sys
 
 from xuerong import state
+from xuerong.core.adopt_base import record_adopt_base
 from xuerong.core.text import _atomic_write, _read_text
 
 # ---------------------------------------------------------------- 缓存
@@ -1339,6 +1340,23 @@ def analyze_layer_chain(layers=None, query="", kind="interacted", dir_filter="",
     }
 
 
+def has_covering_writable_submod(root):
+    """检查已加载 ROOTS 中是否存在覆盖 root 的更上层可写 submod（防止写穿父 mod）。"""
+    if not root:
+        return False
+    ab_exp = os.path.normcase(os.path.abspath(root))
+    for r in reversed(state.roots() or []):
+        lay = mod_layers(r) or [r]
+        ab_lay = [os.path.normcase(os.path.abspath(x)) for x in lay if x]
+        if ab_exp not in ab_lay:
+            continue
+        idx = ab_lay.index(ab_exp)
+        for cand in reversed(lay[idx + 1:]):
+            if cand and not is_readonly_mod(cand):
+                return True
+    return False
+
+
 def ensure_writable_file(root, sub, basename):
     """确保某子目录下的目标文件落入可写顶层（不存在时从叠加链自动单文件接管）。"""
     explicit_root = root
@@ -1402,16 +1420,19 @@ def ensure_writable_file(root, sub, basename):
         return dst, "已存在"
 
     src = None
+    src_base = None
     for _b, d in (_layer_dirs(sub, chain_root) or []):
         cand = os.path.join(d, basename)
         if os.path.isfile(cand):
             src = cand
+            src_base = _b
             break
     if not src and chain_root != root:
         for _b, d in (_layer_dirs(sub, root) or []):
             cand = os.path.join(d, basename)
             if os.path.isfile(cand):
                 src = cand
+                src_base = _b
                 break
     if not src:
         return None, "叠加链里找不到 %s/%s" % (sub, basename)
@@ -1419,6 +1440,11 @@ def ensure_writable_file(root, sub, basename):
     os.makedirs(os.path.dirname(dst) or top, exist_ok=True)
     try:
         shutil.copyfile(src, dst)
+        record_adopt_base(
+            top, sub + "/" + basename, src,
+            src_root=src_base, mode="cow",
+            is_game=is_under_game(src_base) if src_base else None,
+        )
         invalidate_chain_cache()
     except Exception as e:
         return None, "复制失败：%s" % e
