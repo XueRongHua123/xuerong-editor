@@ -3,11 +3,58 @@ name: build
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - main
 
 jobs:
+  verify:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Compileall & JS syntax check
+        shell: pwsh
+        run: |
+          python -X utf8 -m compileall -q focus_editor.py xuerong tests
+          Get-ChildItem web\js\*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "JS syntax error: $($_.Name)" }
+          }
+      - name: Scope bridge & debt ratchet
+        shell: pwsh
+        run: python -X utf8 tests/test_scope_bridge.py
+      - name: HTTP contract tests
+        shell: pwsh
+        run: python -X utf8 tests/test_http_contract.py
+      - name: Routes smoke check
+        shell: pwsh
+        run: python -X utf8 tests/routes_smoke.py
+      - name: Check no chat references
+        shell: pwsh
+        run: |
+          python -X utf8 -c "import io, os, re, sys; bad = re.compile(r'你说的|你截图|你问的|你那张|我们的对话|我跟你说|你反馈'); hits = []; [hits.append(os.path.join(r, f)) for r, _, fs in os.walk('.') for f in fs if f.endswith('.md') and '.git' not in r and bad.search(io.open(os.path.join(r, f), encoding='utf-8').read())]; print('no_chat hits:', len(hits), hits); sys.exit(1 if hits else 0)"
+
   windows:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     env:
       # 源码与图标里有中文文件名/中文版本串，统一 UTF-8 免得 PyInstaller 在 runner 上读成乱码

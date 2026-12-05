@@ -7,6 +7,8 @@
      —— 否则门面加载到那一行时名字还没定义
   2. 每个路由函数的 __globals__ 就是它所在模块的 __dict__（不是门面字典）
   3. install() 之后 handler 模块的 __name__ / __file__ 没被门面顶掉
+  4. 工程债只许减不许增棘轮：锁死门面行数/顶层定义数及两大 JS 文件行数上限，
+     防止新功能继续往历史大文件堆砌
 
 用法：python tests/test_scope_bridge.py     （不需要起服务）
 退出码：0 = 通过；1 = 有违规。
@@ -25,11 +27,60 @@ import ast                                                    # noqa: E402
 
 FACADE_MOD = "focus_editor"
 
+# 工程债「只许减不许增」棘轮上限（2026-12-05 基线；减量后可下调，禁止上调）
+MAX_FACADE_LINES = 9656
+MAX_FACADE_TOP_DEFS = 251
+MAX_JS_FILE_LINES = {
+    os.path.join("web", "js", "11-map.js"): 4681,
+    os.path.join("web", "js", "22-data.js"): 3512,
+}
+
+
+def _read_utf8(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
 
 def facade_names():
     src = os.path.join(ROOT, "focus_editor.py")
-    tree = ast.parse(open(src, encoding="utf-8").read())
+    tree = ast.parse(_read_utf8(src))
     return {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+
+
+def check_debt_ratchet(facade):
+    """工程债棘轮：禁止门面与历史超大 JS 文件继续膨胀。"""
+    bad = []
+    facade_path = os.path.join(ROOT, "focus_editor.py")
+    facade_lines = len(_read_utf8(facade_path).splitlines())
+    if facade_lines > MAX_FACADE_LINES:
+        bad.append((
+            "focus_editor.py",
+            "门面行数超上限（新逻辑请放 xuerong/）",
+            "%d > %d" % (facade_lines, MAX_FACADE_LINES),
+            facade_lines,
+        ))
+    if len(facade) > MAX_FACADE_TOP_DEFS:
+        bad.append((
+            "focus_editor.py",
+            "门面顶层 def/class 超上限（新逻辑请放 xuerong/）",
+            "%d > %d" % (len(facade), MAX_FACADE_TOP_DEFS),
+            0,
+        ))
+    js_stats = {}
+    for rel, limit in MAX_JS_FILE_LINES.items():
+        full = os.path.join(ROOT, rel)
+        if not os.path.isfile(full):
+            continue
+        n = len(_read_utf8(full).splitlines())
+        js_stats[rel] = (n, limit)
+        if n > limit:
+            bad.append((
+                rel.replace("\\", "/"),
+                "JS 文件行数超上限（新功能请建独立 JS 文件）",
+                "%d > %d" % (n, limit),
+                n,
+            ))
+    return bad, facade_lines, js_stats
 
 
 def handler_files():
@@ -43,7 +94,7 @@ def check_module_level(facade):
         stem = os.path.basename(p)[:-3]
         if stem == "__init__":
             continue
-        tree = ast.parse(open(p, encoding="utf-8").read())
+        tree = ast.parse(_read_utf8(p))
         for n in tree.body:
             if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
                 # 函数默认值 / 装饰器在别处查，这里只看模块级语句
@@ -61,7 +112,7 @@ def check_defaults_and_decorators(facade):
         stem = os.path.basename(p)[:-3]
         if stem == "__init__":
             continue
-        tree = ast.parse(open(p, encoding="utf-8").read())
+        tree = ast.parse(_read_utf8(p))
         for fn in tree.body:
             if not isinstance(fn, ast.FunctionDef):
                 continue
@@ -105,20 +156,26 @@ def check_runtime():
 
 def main():
     facade = facade_names()
-    print("门面顶层 def/class：%d 个" % len(facade))
+    print("门面顶层 def/class：%d 个（上限 %d）" % (len(facade), MAX_FACADE_TOP_DEFS))
     bad = []
     bad += check_module_level(facade)
     bad += check_defaults_and_decorators(facade)
     bad_rt, n_fn, n_own = check_runtime()
     bad += bad_rt
+    bad_ratchet, facade_lines, js_stats = check_debt_ratchet(facade)
+    bad += bad_ratchet
 
     print("路由函数 %d 个，其中 %d 个的 __globals__ 指向自己所在的 handler 模块" % (n_fn, n_own))
+    js_summary = ", ".join(
+        "%s=%d/%d" % (os.path.basename(k), v[0], v[1]) for k, v in sorted(js_stats.items())
+    )
+    print("工程债棘轮：focus_editor.py=%d/%d 行，%s" % (facade_lines, MAX_FACADE_LINES, js_summary))
     if bad:
         print("违规 %d：" % len(bad))
         for stem, what, nm, ln in bad:
-            print("  %-20s %-32s %s (L%s)" % (stem, what, nm, ln))
+            print("  %-20s %-36s %s (L%s)" % (stem, what, nm, ln))
         return 1
-    print("违规 0 —— handlers 没有任何模块级门面引用，__globals__ 归属正确")
+    print("违规 0 —— handlers 无模块级门面引用，__globals__ 归属正确，工程债未超上限")
     return 0
 
 
